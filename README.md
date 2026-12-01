@@ -29,8 +29,20 @@ Interface em React, TypeScript e Tailwind CSS v4 para **coordenação observáve
 ### Windows (duplo clique)
 
 1. Dê **2 cliques** em `install.cmd` (instala dependências com `npm ci`, gera `dist/` e baixa/valida o `aioncore.exe v0.2.2` oficial com verificação SHA-256 em `.vertice/bin/`).
-2. Dê **2 cliques** em `Iniciar Vertice.cmd` (sobe o AionCore local se não estiver ativo, inicia o servidor em `http://127.0.0.1:4173` e abre o navegador).
+2. Dê **2 cliques** em `Iniciar Vertice.cmd`. Se o AionCore local do Vértice ainda precisar de configuração, crie no terminal a senha do usuário `admin`. O navegador abrirá em `http://127.0.0.1:4173`. Em **Configurações**, autentique com `admin` e a senha que você criou.
 3. Para encerrar, dê **2 cliques** em `Parar Vertice.cmd`.
+
+A senha só é solicitada na configuração inicial. A opção `--no-open` mantém a inicialização sem interação.
+
+No Windows, o launcher também procura o Codex CLI incluído no app Codex quando o comando não está no `PATH`. Para aplicar a detecção a um AionCore já aberto, execute **Parar Vertice.cmd** e **Iniciar Vertice.cmd**, e então clique em **Sincronizar catálogo** nas configurações. Para usar Antigravity ou Cursor, instale separadamente a CLI do provedor (`agy` ou `cursor-agent`).
+
+#### Encontrar, instalar ou conectar uma CLI
+
+Abra **Configurar Agentes.cmd**. O menu verifica OpenCode, Codex, Antigravity e Claude Code no Windows. Se a CLI estiver instalada, a opção abre o fluxo de conexão do provedor. Se estiver ausente, abre o guia oficial de instalação. Use `Configurar Agentes.cmd --diagnostico` para ver os caminhos detectados sem abrir nenhum programa. Em **Configurações**, o painel **Encontrar ou instalar um agente** também oferece os links oficiais.
+
+Para usar o [roteador gratuito do OpenRouter](https://openrouter.ai/openrouter/free), inicie o Vértice pelo launcher e autentique no AionCore local. Em **Configurações → Encontrar ou instalar um agente**, o cartão **OpenCode** oferece **Conectar OpenRouter** quando a CLI está detectada. O botão verifica se o OpenCode aceita configuração direta antes de mostrar o campo da chave. Após validar a chave com o OpenRouter, o Vértice usa a API local do OpenCode para salvá-la no perfil da própria CLI e sincroniza o catálogo. O backup do Vértice não inclui a chave.
+
+Se a configuração direta estiver indisponível, execute `/connect` no OpenCode, selecione OpenRouter e informe a chave da sua conta. Escolha `openrouter/openrouter/free` se o catálogo listar esse identificador. O OpenRouter aplica limites ao uso gratuito.
 
 ### PowerShell (Windows)
 

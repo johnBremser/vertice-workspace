@@ -49,6 +49,7 @@ import {
 } from '../../services/assistantSourceClient';
 import { MarkdownView } from '../workspace/MarkdownView';
 import { useWorkspace } from '../workspace/WorkspaceContext';
+import { useAssistantModelSelection } from './useAssistantModelSelection';
 
 interface PendingAssistantAttachment extends VerticeAssistantAttachmentInput {
   previewUrl?: string;
@@ -95,10 +96,20 @@ export function VerticeAssistantWidget() {
   >([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
 
-  const [selectedConnId, setSelectedConnId] = useState('');
-  const [selectedModelId, setSelectedModelId] = useState('');
-  const [includeDiagnostics, setIncludeDiagnostics] = useState(true);
-  const [includeSource, setIncludeSource] = useState(true);
+  const {
+    connection: selectedConn,
+    models: availableModels,
+    model: selectedModel,
+    selectConnection,
+    selectModel,
+  } = useAssistantModelSelection(
+    assistantEligibleConnections,
+    assistantState.config,
+  );
+  const savedDiagnostics = assistantState.config?.includeLiveDiagnostics ?? true;
+  const savedSource = assistantState.config?.includeSourceContext ?? true;
+  const [includeDiagnostics, setIncludeDiagnostics] = useState(savedDiagnostics);
+  const [includeSource, setIncludeSource] = useState(savedSource);
 
   const [kbQuery, setKbQuery] = useState('');
   const [kbCategory, setKbCategory] = useState<KnowledgeCategoryId | 'all'>('all');
@@ -144,30 +155,9 @@ export function VerticeAssistantWidget() {
   }, [assistantOpen, setAssistantOpen]);
 
   useEffect(() => {
-    if (assistantEligibleConnections.length === 0) return;
-    const cfg = assistantState.config;
-    const preferredConn =
-      (cfg && assistantEligibleConnections.find((c) => c.id === cfg.connectionId)) ??
-      assistantEligibleConnections.find((c) => c.id === selectedConnId) ??
-      assistantEligibleConnections[0];
-    if (!preferredConn) return;
-
-    if (selectedConnId !== preferredConn.id) {
-      setSelectedConnId(preferredConn.id);
-    }
-    const confirmedModels = preferredConn.availableModels.filter((m) => m.confirmed);
-    const preferredModel =
-      (cfg && confirmedModels.find((m) => m.externalId === cfg.modelExternalId)) ??
-      confirmedModels.find((m) => m.externalId === selectedModelId) ??
-      confirmedModels[0];
-    if (preferredModel && selectedModelId !== preferredModel.externalId) {
-      setSelectedModelId(preferredModel.externalId);
-    }
-    if (cfg) {
-      setIncludeDiagnostics(cfg.includeLiveDiagnostics);
-      setIncludeSource(cfg.includeSourceContext);
-    }
-  }, [assistantEligibleConnections, assistantState.config]);
+    setIncludeDiagnostics(savedDiagnostics);
+    setIncludeSource(savedSource);
+  }, [savedDiagnostics, savedSource]);
 
   useEffect(() => {
     if (assistantOpen && assistantTab === 'chat') {
@@ -215,13 +205,6 @@ export function VerticeAssistantWidget() {
     return inHits ?? kbHits[0]?.article ?? VERTICE_KNOWLEDGE_BASE[0];
   }, [kbHits, selectedArticleId]);
 
-  const selectedConn = assistantEligibleConnections.find(
-    (c) => c.id === selectedConnId,
-  );
-  const availableModels = (selectedConn?.availableModels ?? []).filter(
-    (m) => m.confirmed,
-  );
-
   const hasActiveAssistant = Boolean(
     assistantState.config?.connectionId && assistantState.config?.modelExternalId,
   );
@@ -242,12 +225,11 @@ export function VerticeAssistantWidget() {
 
   const handleActivateAssistant = async (e: FormEvent) => {
     e.preventDefault();
-    if (!selectedConn || !selectedModelId) return;
-    const model = availableModels.find((m) => m.externalId === selectedModelId);
+    if (!selectedConn || !selectedModel) return;
     await configureVerticeAssistant({
       connectionId: selectedConn.id,
-      modelExternalId: selectedModelId,
-      modelDisplayName: model?.displayName ?? selectedModelId,
+      modelExternalId: selectedModel.externalId,
+      modelDisplayName: selectedModel.displayName,
       includeLiveDiagnostics: includeDiagnostics,
       includeSourceContext: includeSource,
     });
@@ -628,7 +610,8 @@ export function VerticeAssistantWidget() {
                       Conecte o primeiro provedor para ativar o Chat IA
                     </div>
                     <p className="leading-relaxed text-[var(--text-secondary)]">
-                      O Assistente com IA é liberado assim que o <strong>AionCore local</strong> estiver alcançável, autenticado e com pelo menos <strong>1 provedor/modelo sincronizado</strong> no catálogo.
+                      Autentique no <strong>AionCore local</strong> e sincronize
+                      o catálogo para encontrar uma conexão para o Assistente.
                     </p>
                     <p className="text-[11px] text-[var(--text-muted)]">
                       Enquanto isso, você já pode usar normalmente as abas <strong>Guia / KB</strong> e <strong>Código-Fonte</strong> offline, sem gastar tokens.
@@ -673,18 +656,8 @@ export function VerticeAssistantWidget() {
                   <label className="block text-[var(--text-secondary)]">
                     Conexão / Provedor sincronizado
                     <select
-                      value={selectedConnId}
-                      onChange={(e) => {
-                        const nextId = e.target.value;
-                        setSelectedConnId(nextId);
-                        const nextConn = assistantEligibleConnections.find(
-                          (c) => c.id === nextId,
-                        );
-                        const firstConfirmed = nextConn?.availableModels.find(
-                          (m) => m.confirmed,
-                        );
-                        setSelectedModelId(firstConfirmed?.externalId ?? '');
-                      }}
+                      value={selectedConn?.id ?? ''}
+                      onChange={(e) => selectConnection(e.target.value)}
                       className="mt-1 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-2 text-xs text-[var(--text-primary)]"
                     >
                       {assistantEligibleConnections.map((c) => (
@@ -696,10 +669,10 @@ export function VerticeAssistantWidget() {
                   </label>
 
                   <label className="block text-[var(--text-secondary)]">
-                    Modelo confirmado
+                    Modelo do Assistente
                     <select
-                      value={selectedModelId}
-                      onChange={(e) => setSelectedModelId(e.target.value)}
+                      value={selectedModel?.externalId ?? ''}
+                      onChange={(e) => selectModel(e.target.value)}
                       className="mt-1 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-2 text-xs text-[var(--text-primary)]"
                     >
                       {availableModels.map((m) => (
@@ -767,7 +740,11 @@ export function VerticeAssistantWidget() {
                     )}
                     <button
                       type="submit"
-                      disabled={!selectedConnId || !selectedModelId || assistantState.status === 'configuring'}
+                      disabled={
+                        !selectedConn ||
+                        !selectedModel ||
+                        assistantState.status === 'configuring'
+                      }
                       className="rounded-md bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
                     >
                       {assistantState.status === 'configuring'

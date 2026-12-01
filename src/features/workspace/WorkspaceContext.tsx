@@ -27,6 +27,7 @@ import type {
   VerticeAssistantState,
   WorkspaceStoreState,
 } from '../../domain/types';
+import { getCoreDefaultAssistantModel } from '../../domain/assistantModels';
 import { AionCoreAdapter } from '../../services/aionCoreAdapter';
 import {
   GatewayCapabilityError,
@@ -643,12 +644,14 @@ export function WorkspaceProvider({
       (c) =>
         c.mode === 'aion_core' &&
         Boolean(c.coreAssistantId) &&
+        c.configured &&
+        c.coreTeamSelectable !== false &&
         c.catalogLoaded &&
-        c.availableModels.some((m) => m.confirmed),
+        c.executableStatus !== 'missing' &&
+        (c.availableModels.some((m) => m.confirmed) ||
+          getCoreDefaultAssistantModel(c) !== undefined),
     );
-    const executable = candidates.filter((c) => c.executableStatus !== 'missing');
-    const pool = executable.length > 0 ? executable : candidates;
-    return [...pool].sort((a, b) => {
+    return candidates.sort((a, b) => {
       const score = (c: ConnectionAdapterConfig) =>
         (c.executableStatus === 'verified' ? 2 : 0) +
         (c.coreAgentStatus === 'online' ? 1 : 0);

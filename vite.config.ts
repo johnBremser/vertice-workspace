@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { handleLocalCliModelRequest } from './scripts/vertice-cli-models.mjs';
 import { handleLocalFolderRequest } from './scripts/vertice-folder-picker.mjs';
 import { handleAssistantSourceRequest } from './scripts/vertice-source-reader.mjs';
 import {
@@ -18,6 +19,9 @@ function verticeAssistantSourcePlugin(
     name: 'vertice-assistant-source-reader',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
+        if (handleLocalCliModelRequest(req, res)) {
+          return;
+        }
         if (handleAssistantSourceRequest(req, res, rootDir)) {
           return;
         }
@@ -32,6 +36,13 @@ function verticeAssistantSourcePlugin(
           return;
         }
         next();
+      });
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (!handleLocalCliModelRequest(req, res)) {
+          next();
+        }
       });
     },
   };

@@ -12,6 +12,35 @@ test.describe('Vértice Workspace — AionCore Local E2E', () => {
     page,
   }, testInfo) => {
     let authenticated = false;
+    let useEmptyCliCatalogs = false;
+    let useNativeCliModels = false;
+    const openCodeModels = [
+      { id: 'opencode/test-first', label: 'OpenCode Teste 1' },
+      { id: 'opencode/test-second', label: 'OpenCode Teste 2' },
+    ];
+    const assistantModelRequests: string[] = [];
+    const nativeCliModels = {
+      codex: { id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol' },
+      antigravity: { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
+      opencode: { id: 'openrouter/openrouter/free', label: 'OpenRouter Free' },
+    };
+    const testOpenRouterKey = 'sk-or-v1-e2e-key-not-a-real-credential';
+    let directOpenRouterSetup = false;
+    let savedOpenRouterKey = false;
+    await page.route('**/__vertice_local/setup/openrouter', async (route) => {
+      if (route.request().method() === 'GET') {
+        await route.fulfill({ json: { available: directOpenRouterSetup } });
+        return;
+      }
+      savedOpenRouterKey = route.request().postDataJSON()?.key === testOpenRouterKey;
+      await route.fulfill({ json: { ok: savedOpenRouterKey } });
+    });
+
+    for (const [provider, model] of Object.entries(nativeCliModels)) {
+      await page.route(`**/__vertice_local/cli-models/${provider}`, (route) =>
+        route.fulfill({ json: { models: useNativeCliModels ? [model] : [] } }),
+      );
+    }
 
     await page.route('**/health', async (route) => {
       await route.fulfill({
@@ -54,7 +83,25 @@ test.describe('Vértice Workspace — AionCore Local E2E', () => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ success: true, data: REAL_CORE_AGENTS_MANAGEMENT_V022 }),
+        body: JSON.stringify({
+          success: true,
+          data: [
+            ...REAL_CORE_AGENTS_MANAGEMENT_V022.map((agent) =>
+              useEmptyCliCatalogs && ['codex', 'antigravity'].includes(agent.backend)
+                ? { ...agent, available_models: undefined }
+                : agent,
+            ),
+            {
+              id: 'opencode-e2e',
+              name: 'OpenCode',
+              backend: 'opencode',
+              installed: true,
+              enabled: true,
+              status: 'online',
+              available_models: { available_models: openCodeModels },
+            },
+          ],
+        }),
       });
     });
 
@@ -66,13 +113,28 @@ test.describe('Vértice Workspace — AionCore Local E2E', () => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ success: true, data: REAL_CORE_ASSISTANTS_V022 }),
+        body: JSON.stringify({
+          success: true,
+          data: [
+            ...REAL_CORE_ASSISTANTS_V022,
+            {
+              id: 'bare:opencode-e2e',
+              name: 'OpenCode',
+              agent_id: 'opencode-e2e',
+              enabled: true,
+              team_selectable: true,
+            },
+          ],
+        }),
       });
     });
 
     await page.route('**/api/teams', async (route) => {
       if (route.request().method() === 'POST') {
         const reqBody = route.request().postDataJSON() as { name?: string; agents?: Array<{ model?: string }> };
+        if (reqBody.name === '__vertice_internal_assistant__') {
+          assistantModelRequests.push(reqBody.agents?.[0]?.model ?? '');
+        }
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -217,6 +279,15 @@ test.describe('Vértice Workspace — AionCore Local E2E', () => {
 
     // 2. Open Settings, log in to AionCore, and verify real CLI catalog auto-loads
     await page.getByRole('button', { name: /Configurações/i }).first().click();
+    const agentSetup = page.getByRole('region', {
+      name: 'Encontrar ou instalar um agente',
+    });
+    await expect(agentSetup.getByRole('link', { name: 'Instalar OpenCode' }))
+      .toHaveAttribute('href', 'https://opencode.ai/docs/#install');
+    await expect(agentSetup.getByRole('link', { name: 'Instalar Claude Code' }))
+      .toBeVisible();
+    await expect(agentSetup.getByRole('button', { name: 'Conectar OpenRouter' }))
+      .toHaveCount(0);
     await expect(page.getByLabel('Usuário WebUI')).toBeVisible();
     await page.getByLabel('Usuário WebUI').fill('admin');
     await page.getByLabel('Senha (não persistida)').fill('senha-teste');
@@ -233,6 +304,19 @@ test.describe('Vértice Workspace — AionCore Local E2E', () => {
         .first(),
     ).toBeVisible();
     await expect(page.getByText('Carregado (1)').first()).toBeVisible();
+    await agentSetup.getByRole('button', { name: 'Conectar OpenRouter' }).click();
+    const openRouterKey = agentSetup.getByLabel('Chave de API do OpenRouter');
+    await expect(agentSetup.getByText(/Configuração direta indisponível/)).toBeVisible();
+    await expect(openRouterKey).toHaveCount(0);
+    directOpenRouterSetup = true;
+    await agentSetup.getByRole('button', { name: 'Conectar OpenRouter' }).click();
+    await expect(openRouterKey).toHaveAttribute('type', 'password');
+    await openRouterKey.fill(testOpenRouterKey);
+    await agentSetup.getByRole('button', { name: 'Salvar no OpenCode' }).click();
+    await expect(agentSetup.getByText('Chave salva pelo OpenCode.', { exact: false }))
+      .toBeVisible();
+    expect(savedOpenRouterKey).toBe(true);
+    await expect(openRouterKey).toHaveCount(0);
 
     // 3. Create a real project and conversation using the discovered Core CLIs
     await page.getByRole('button', { name: /Voltar às conversas/i }).click();
@@ -313,6 +397,7 @@ test.describe('Vértice Workspace — AionCore Local E2E', () => {
     expect(exportedJsonText).toContain('"exportSchemaVersion": "2.0.0"');
     expect(exportedJsonText).toContain('Fluxo Real AionCore E2E');
     expect(exportedJsonText).not.toContain('aionui-csrf-token');
+    expect(exportedJsonText).not.toContain(testOpenRouterKey);
 
     await page.locator('#backup-file-input').setInputFiles(savedBackupPath);
     await expect(page.getByText('Backup validado antes da importação')).toBeVisible();
@@ -367,10 +452,82 @@ test.describe('Vértice Workspace — AionCore Local E2E', () => {
     ).toBeVisible();
 
     await page.getByRole('tab', { name: /Chat IA/i }).click();
+    await page.getByLabel('Conexão / Provedor sincronizado').selectOption({
+      label: 'OpenCode (AionCore)',
+    });
     await page.getByRole('button', { name: 'Ativar Assistente' }).click();
     await expect(
       page.getByText(/Assistente pronto/i),
     ).toBeVisible();
+
+    // Updating a saved preference must leave a pending model change intact.
+    await page.getByRole('button', { name: 'Configurar Assistente' }).click();
+    const floatingModel = page
+      .getByLabel('Assistente Flutuante e Base de Conhecimento do Vértice')
+      .getByLabel('Modelo do Assistente');
+    await expect(floatingModel).toHaveValue(openCodeModels[0].id);
+    await floatingModel.selectOption(openCodeModels[1].id);
+    await page.getByRole('checkbox', { name: /Diagnóstico ao vivo/i }).uncheck();
+    await expect(floatingModel).toHaveValue(openCodeModels[1].id);
+    await page.getByRole('button', { name: 'Aplicar modelo' }).click();
+    await expect.poll(() => assistantModelRequests).toEqual(
+      openCodeModels.map((model) => model.id),
+    );
+    await expect(page.getByText('Assistente pronto (OpenCode Teste 2)')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Fechar Assistente' }).click();
+    await page.getByRole('button', { name: /Configurações/i }).first().click();
+    const settingsModel = page.getByLabel('Modelo do Assistente');
+    await expect(settingsModel).toHaveValue(openCodeModels[1].id);
+    await settingsModel.selectOption(openCodeModels[0].id);
+    useEmptyCliCatalogs = true;
+    await page.getByRole('button', { name: 'Sincronizar catálogo', exact: true }).click();
+    await expect(page.getByText(/Catálogo sincronizado:/i)).toBeVisible();
+    await expect(settingsModel).toHaveValue(openCodeModels[0].id);
+    await page.getByRole('button', { name: 'Atualizar Assistente' }).click();
+    await expect.poll(() => assistantModelRequests).toEqual([
+      openCodeModels[0].id,
+      openCodeModels[1].id,
+      openCodeModels[0].id,
+    ]);
+    const settingsConnection = page.getByLabel('Conexão do Assistente');
+    await settingsConnection.selectOption({ label: 'Codex (AionCore)' });
+    await expect(settingsModel.locator('option')).toHaveText('Padrão do provedor');
+    await page.getByRole('button', { name: 'Atualizar Assistente' }).click();
+    await expect.poll(() => assistantModelRequests.at(-1)).toBe('default');
+    await expect(page.getByText(/Ativo: Padrão do provedor/)).toBeVisible();
+
+    await settingsConnection.selectOption({ label: 'Antigravity (AionCore)' });
+    await expect(settingsModel.locator('option')).toHaveText('Padrão do provedor');
+    await page.getByRole('button', { name: 'Atualizar Assistente' }).click();
+    await expect.poll(() => assistantModelRequests.at(-1)).toBe('');
+    await expect(page.getByRole('button', { name: 'Atualizar Assistente' })).toBeEnabled();
+    useNativeCliModels = true;
+    await page.getByRole('button', { name: 'Sincronizar catálogo', exact: true }).click();
+    await expect(settingsModel.locator('option', {
+      hasText: nativeCliModels.antigravity.label,
+    })).toBeAttached();
+    await settingsModel.selectOption(nativeCliModels.antigravity.id);
+    await page.getByRole('button', { name: 'Atualizar Assistente' }).click();
+    await expect.poll(() => assistantModelRequests.at(-1)).toBe(nativeCliModels.antigravity.id);
+    await expect(page.getByText(/Ativo: Gemini 4 Hydrogen/)).toBeVisible();
+
+    await settingsConnection.selectOption({ label: 'Codex (AionCore)' });
+    await expect(settingsModel.locator('option', {
+      hasText: nativeCliModels.codex.label,
+    })).toBeAttached();
+    await expect(page.getByLabel('Modelo / perfil de execução').locator(
+      'option[value="gpt-6.2-sol"]',
+    ).first()).toBeAttached();
+    await settingsConnection.selectOption({ label: 'OpenCode (AionCore)' });
+    await expect(settingsModel.locator('option', {
+      hasText: nativeCliModels.opencode.label,
+    })).toBeAttached();
+    await page.getByRole('button', { name: /Voltar às conversas/i }).click();
+    await page
+      .getByRole('button', { name: /Abrir Assistente e Base de Conhecimento do Vértice/i })
+      .click();
+    await page.getByRole('tab', { name: /Chat IA/i }).click();
 
     // Attach a scope file, verify pending chip, send, and verify copy button on message
     await page

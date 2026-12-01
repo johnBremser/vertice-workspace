@@ -96,7 +96,7 @@ export interface AgentCapabilities {
 export interface CatalogModelOption {
   externalId: string;
   displayName: string;
-  source: 'demo_tier' | 'core_catalog' | 'core_session';
+  source: 'demo_tier' | 'core_catalog' | 'core_session' | 'local_cli';
   tier?: DemoModelTier;
   confirmed: boolean;
   reasoningEfforts?: string[];
@@ -106,7 +106,7 @@ export interface CatalogModelOption {
 export interface ModelRef {
   externalId?: string;
   displayName: string;
-  source: 'demo_tier' | 'core_catalog' | 'core_session' | 'user_preference';
+  source: CatalogModelOption['source'] | 'user_preference';
   tier?: DemoModelTier;
   confirmation: 'confirmed' | 'simulated' | 'unverified_preference';
   confirmationDetail?: 'observed' | 'pending_next_turn' | 'command_ack';
@@ -122,6 +122,7 @@ export interface ConnectionAdapterConfig {
   backendId: string;
   coreAgentId?: string;
   coreAssistantId?: string;
+  coreTeamSelectable?: boolean;
   coreBaseUrl?: string;
   configured: boolean;
   coreReachability: 'unknown' | 'reachable' | 'unreachable';

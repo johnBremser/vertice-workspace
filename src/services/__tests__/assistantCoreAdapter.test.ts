@@ -226,6 +226,31 @@ describe('Vertice Floating Assistant in AionCoreAdapter (isolated session, WS ro
     const sock = sockets[0];
     expect(sock).toBeDefined();
 
+    sock.emitMessage(
+      buildRealMessageStreamFrame({
+        extConvId: 'ext_conv_assistant_1',
+        msgId: 'msg_ast_models',
+        turnId: 'turn_ast_1',
+        type: 'acp_model_info',
+        data: {
+          current_model_id: 'gpt-5.6-luna',
+          available_models: [
+            { id: 'gpt-5.6-luna', label: 'GPT-5.6-Luna' },
+            { id: 'session-only-model', label: 'Modelo da sessão' },
+          ],
+        },
+      }),
+    );
+    await adapter.core.refreshCoreCatalog();
+    const codexModels = adapter.getStateSnapshot().connections.find(
+      (connection) => connection.id === 'conn_core_bare:8e1acf31',
+    )?.availableModels;
+    expect(codexModels).toContainEqual(expect.objectContaining({
+      externalId: 'session-only-model',
+      source: 'core_session',
+      confirmed: true,
+    }));
+
     // Stream content + finish into the assistant without touching project conversation
     sock.emitMessage(
       buildRealMessageStreamFrame({

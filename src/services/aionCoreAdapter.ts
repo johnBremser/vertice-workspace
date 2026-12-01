@@ -1,4 +1,14 @@
 import {
+  ASSISTANT_DEFAULT_MODEL_ID,
+  ASSISTANT_DEFAULT_MODEL_NAME,
+  getCoreDefaultAssistantModel,
+} from '../domain/assistantModels';
+import {
+  isLocalCliModelProvider,
+  readLocalCliModels,
+  type LocalCliModelProvider,
+} from './localCliModelsClient';
+import {
   buildRoleInstructionPrompt,
   parseStructuredAgentOutput,
   type PlanProposalPayload,
@@ -224,7 +234,7 @@ function resolveCoreEscalationModelRef(
     return {
       externalId: candidate.externalId,
       displayName: candidate.displayName,
-      source: candidate.source === 'core_session' ? 'core_session' : 'core_catalog',
+      source: candidate.source === 'demo_tier' ? 'core_catalog' : candidate.source,
       tier: targetTier,
       confirmation: 'confirmed',
     };
@@ -416,7 +426,7 @@ function mergeConfirmedModels(
     reasoningEfforts?: string[];
     reasoningOptionId?: string;
   }>,
-  source: 'core_catalog' | 'core_session' = 'core_catalog',
+  source: 'core_catalog' | 'core_session' | 'local_cli' = 'core_catalog',
 ): ConnectionAdapterConfig['availableModels'] {
   const byId = new Map<
     string,
@@ -767,6 +777,36 @@ export class AionCoreAdapter
       listener(this.state);
     }
     this.persistence.scheduleSave(this.state);
+  }
+
+  private recordSessionModelOptions(
+    connectionId: string,
+    messageType: 'acp_config_option' | 'acp_model_info',
+    payload: unknown,
+  ): void {
+    if (!this.state) return;
+    const connection = this.state.connections.find((c) => c.id === connectionId);
+    if (!connection) return;
+
+    const discovered = messageType === 'acp_model_info'
+      ? extractAvailableModelOptions(payload)
+      : extractModelsFromConfigOptions(payload);
+    const reasoning = extractReasoningConfigFromConfigOptions(payload);
+    if (discovered.length === 0 && !reasoning) return;
+
+    const availableModels = enrichModelsWithConfigReasoning(
+      mergeConfirmedModels(connection.availableModels, discovered, 'core_session'),
+      payload,
+    );
+    const connections = this.state.connections.map((item) =>
+      item.id === connectionId ? { ...item, availableModels } : item,
+    );
+    this.state = {
+      ...this.state,
+      connections,
+      agentProfiles: connectionsToAgentProfiles(connections),
+    };
+    this.notifyState();
   }
 
   private emitAndIngest(conversationId: string, event: ExecutionEvent): void {
@@ -1496,6 +1536,7 @@ export class AionCoreAdapter
           backendId: backend,
           coreAgentId: assistant.agent_id,
           coreAssistantId: assistant.id,
+          coreTeamSelectable: assistant.team_selectable,
           coreBaseUrl: state.coreSettings.baseUrl,
           configured: assistant.enabled,
           coreReachability: 'reachable',
@@ -1551,11 +1592,75 @@ export class AionCoreAdapter
       }
     }
 
+    const nativeProviders = new Set<LocalCliModelProvider>();
+    if (!state.coreSettings.baseUrl.trim()) {
+      for (const connection of derivedCoreConnections) {
+        if (
+          connection.configured &&
+          connection.coreTeamSelectable &&
+          connection.executableStatus === 'verified' &&
+          isLocalCliModelProvider(connection.backendId)
+        ) {
+          nativeProviders.add(connection.backendId);
+        }
+      }
+    }
+    const nativeModels = new Map<string, Awaited<ReturnType<typeof readLocalCliModels>>>(
+      await Promise.all(
+        [...nativeProviders].map(async (provider) =>
+          [provider, await readLocalCliModels(provider)] as const,
+        ),
+      ),
+    );
+
     const latestState = this.state ?? state;
+    if (latestState.coreSettings.baseUrl !== state.coreSettings.baseUrl) {
+      throw new GatewayCapabilityError(
+        'VALIDATION_ERROR',
+        'O endereço do AionCore mudou. Sincronize o catálogo novamente.',
+      );
+    }
     const keptDemoConnectionsNow = latestState.connections.filter(
       (c) => c.mode !== 'aion_core',
     );
-    const nextConnections = [...keptDemoConnectionsNow, ...derivedCoreConnections];
+    const previousConnections = new Map(
+      latestState.connections.map((connection) => [connection.id, connection]),
+    );
+    const coreConnections = derivedCoreConnections.map((connection) => {
+      const previous = previousConnections.get(connection.id);
+      const canReuseSession =
+        previous?.catalogLoaded &&
+        previous.coreBaseUrl === connection.coreBaseUrl &&
+        previous.coreAgentId === connection.coreAgentId &&
+        connection.executableStatus !== 'missing';
+      const sessionModels = canReuseSession
+        ? previous.availableModels.filter((model) => model.source === 'core_session')
+        : [];
+      const localModels =
+        connection.configured &&
+        connection.coreTeamSelectable &&
+        connection.executableStatus === 'verified'
+          ? nativeModels.get(connection.backendId) ?? []
+          : [];
+      const initialModels = mergeConfirmedModels(
+        [],
+        localModels,
+        'local_cli',
+      );
+      const models = new Map(
+        [...initialModels, ...sessionModels].map((model) => [model.externalId, model]),
+      );
+      for (const model of connection.availableModels) {
+        const discovered = models.get(model.externalId);
+        models.set(model.externalId, {
+          ...model,
+          reasoningEfforts: model.reasoningEfforts ?? discovered?.reasoningEfforts,
+          reasoningOptionId: model.reasoningOptionId ?? discovered?.reasoningOptionId,
+        });
+      }
+      return { ...connection, availableModels: [...models.values()] };
+    });
+    const nextConnections = [...keptDemoConnectionsNow, ...coreConnections];
     this.state = {
       ...latestState,
       coreRuntimeStatus: 'reachable',
@@ -1565,11 +1670,22 @@ export class AionCoreAdapter
     };
     this.notifyState();
 
+    const selectable = coreConnections.filter(
+      (c) => c.configured && c.coreTeamSelectable && c.executableStatus !== 'missing',
+    );
+    const modelCount = new Set(
+      selectable.flatMap((c) =>
+        c.availableModels
+          .filter((model) => model.confirmed)
+          .map((model) => JSON.stringify([c.coreAgentId, model.externalId])),
+      ),
+    ).size;
+
     return {
       connectionsUpdated: derivedCoreConnections.length,
       assistantsCount: assistants.length,
       agentsCount: agents.length,
-      message: `Catálogo sincronizado: ${assistants.length} assistente(s) e ${agents.length} agente(s).`,
+      message: `Catálogo sincronizado: ${selectable.length} assistente(s) disponíveis para equipe · ${modelCount} modelo(s) encontrados no AionCore e nas CLIs locais.`,
     };
   }
 
@@ -3141,39 +3257,8 @@ export class AionCoreAdapter
       }
 
       // Live ACP model/config options reported on session start
-      if (msgType === 'acp_config_option') {
-        const discovered = extractModelsFromConfigOptions(data.data);
-        const reasoningCfg = extractReasoningConfigFromConfigOptions(data.data);
-        if ((discovered.length > 0 || reasoningCfg) && this.state) {
-          const targetConn = this.state.connections.find(
-            (c) => c.id === participant.connectionId,
-          );
-          if (targetConn) {
-            const nextConnections = this.state.connections.map((c) =>
-              c.id === targetConn.id
-                ? {
-                  ...c,
-                  availableModels: enrichModelsWithConfigReasoning(
-                    discovered.length > 0
-                      ? mergeConfirmedModels(
-                          c.availableModels,
-                          discovered,
-                          'core_session',
-                        )
-                      : c.availableModels,
-                    data.data,
-                  ),
-                }
-                : c,
-            );
-            this.state = {
-              ...this.state,
-              connections: nextConnections,
-              agentProfiles: connectionsToAgentProfiles(nextConnections),
-            };
-            this.notifyState();
-          }
-        }
+      if (msgType === 'acp_config_option' || msgType === 'acp_model_info') {
+        this.recordSessionModelOptions(participant.connectionId, msgType, data.data);
         return;
       }
 
@@ -8360,10 +8445,12 @@ export class AionCoreAdapter
       );
     }
     const modelId = input.modelExternalId.trim();
-    if (!modelId) {
+    const useProviderDefault = modelId === ASSISTANT_DEFAULT_MODEL_ID;
+    const coreModel = useProviderDefault ? getCoreDefaultAssistantModel(conn) : modelId;
+    if (!modelId || coreModel === undefined) {
       throw new GatewayCapabilityError(
         'VALIDATION_ERROR',
-        'Selecione um modelo confirmado para o Assistente.',
+        'Selecione um modelo disponível para o Assistente.',
       );
     }
 
@@ -8398,7 +8485,7 @@ export class AionCoreAdapter
             assistant_id: conn.coreAssistantId,
             name: 'Assistente Vértice',
             role: 'lead',
-            model: modelId,
+            model: coreModel,
           },
         ],
       };
@@ -8441,7 +8528,9 @@ export class AionCoreAdapter
         config: {
           connectionId: conn.id,
           modelExternalId: modelId,
-          modelDisplayName: input.modelDisplayName.trim() || modelId,
+          modelDisplayName: useProviderDefault
+            ? ASSISTANT_DEFAULT_MODEL_NAME
+            : input.modelDisplayName.trim() || modelId,
           workspaceRoot: sourceMeta?.rootDir,
           externalTeamId: team.id,
           externalSlotId: leadAgent.slot_id,
@@ -8951,12 +9040,16 @@ export class AionCoreAdapter
         msgType === 'available_commands' ||
         msgType === 'acp_context_usage' ||
         msgType === 'acp_session_info' ||
-        msgType === 'acp_config_option' ||
         msgType === 'thought' ||
         msgType === 'thinking' ||
         msgType === 'tool_call' ||
         msgType === 'tool_group'
       ) {
+        return;
+      }
+
+      if (msgType === 'acp_config_option' || msgType === 'acp_model_info') {
+        this.recordSessionModelOptions(cfg.connectionId, msgType, data.data);
         return;
       }
 

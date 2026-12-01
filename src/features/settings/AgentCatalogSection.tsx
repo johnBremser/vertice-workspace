@@ -40,7 +40,7 @@ function authLabel(conn: ConnectionAdapterConfig): string {
       return 'Expirada';
     default:
       if (conn.mode === 'aion_core' && conn.coreAgentStatus === 'online') {
-        return 'Validada ao usar CLI (health-check online)';
+        return 'CLI responde · login ainda não confirmado';
       }
       if (conn.mode === 'aion_core' && conn.coreAgentStatus === 'unchecked') {
         return 'Aguardando verificação / 1º turno CLI';

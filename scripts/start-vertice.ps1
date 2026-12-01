@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 
 $RootDir = Split-Path -Parent $PSScriptRoot
 Set-Location $RootDir
+. (Join-Path $PSScriptRoot 'vertice-agent-path.ps1')
 
 Write-Host "==================================================" -ForegroundColor Cyan
 Write-Host "  Vertice Workspace - Iniciando" -ForegroundColor Cyan
@@ -45,11 +46,8 @@ foreach ($envFile in @(".env", ".env.local")) {
   }
 }
 
-# 2. Localizar Node.js compativel (^22.12.0 || ^24.0.0 || >=26.0.0) e garantir binarios npm globais no PATH da sessao
-$NpmGlobalDir = Join-Path $env:APPDATA "npm"
-if ((Test-Path $NpmGlobalDir) -and -not (($env:PATH -split ';') -contains $NpmGlobalDir)) {
-  $env:PATH = "$NpmGlobalDir;$env:PATH"
-}
+# 2. Localizar Node.js compativel (^22.12.0 || ^24.0.0 || >=26.0.0)
+Update-RegisteredWindowsPath
 $NodeCompatScript = Join-Path $RootDir "scripts\node-compat.mjs"
 $CandidateExes = [System.Collections.Generic.List[string]]::new()
 foreach ($pattern in @(
@@ -112,6 +110,11 @@ if (-not (Test-Path (Join-Path $RootDir "dist\index.html"))) {
 }
 
 # 4. Garantir AionCore local rodando (sem interferir se ja houver um ativo)
+$LocalAionCoreExe = Join-Path $RootDir ".vertice\bin\aioncore.exe"
+$CoreInstanceFile = Join-Path $RootDir ".vertice\aioncore-instance.json"
+$CoreDataBase = Join-Path $env:LOCALAPPDATA "VerticeWorkspace"
+$CoreDataDir = Join-Path $CoreDataBase "core-data"
+
 function Test-CoreHealth([string]$BaseUrl) {
   try {
     $resp = Invoke-WebRequest -Uri ($BaseUrl.TrimEnd('/') + "/health") -UseBasicParsing -TimeoutSec 2
@@ -121,10 +124,12 @@ function Test-CoreHealth([string]$BaseUrl) {
   }
 }
 
-if (Test-CoreHealth $CoreTarget) {
-  Write-Host "[OK] AionCore ja esta ativo em $CoreTarget." -ForegroundColor Green
-} else {
-  $LocalAionCoreExe = Join-Path $RootDir ".vertice\bin\aioncore.exe"
+function Start-CoreIfNeeded {
+  if (Test-CoreHealth $CoreTarget) {
+    Write-Host "[OK] AionCore ja esta ativo em $CoreTarget." -ForegroundColor Green
+    return
+  }
+
   if (Test-Path $LocalAionCoreExe) {
     try {
       $uri = [System.Uri]$CoreTarget
@@ -134,33 +139,30 @@ if (Test-CoreHealth $CoreTarget) {
       $coreHost = "127.0.0.1"
       $corePort = 25828
     }
-    $dataBase = Join-Path $env:LOCALAPPDATA "VerticeWorkspace"
-    $dataDir = Join-Path $dataBase "core-data"
-    $workDir = Join-Path $dataBase "core-work"
-    $logDir = Join-Path $dataBase "core-logs"
-    New-Item -ItemType Directory -Path $dataDir, $workDir, $logDir -Force | Out-Null
+    $workDir = Join-Path $CoreDataBase "core-work"
+    $logDir = Join-Path $CoreDataBase "core-logs"
+    New-Item -ItemType Directory -Path $CoreDataDir, $workDir, $logDir -Force | Out-Null
 
     Write-Host "[INFO] Iniciando AionCore local em http://${coreHost}:${corePort}..." -ForegroundColor Cyan
     $proc = Start-Process -FilePath $LocalAionCoreExe -ArgumentList @(
       "--identity-mode", "webui",
       "--host", $coreHost,
       "--port", "$corePort",
-      "--data-dir", $dataDir,
-      "--work-dir", $workDir,
-      "--log-dir", $logDir
+      "--data-dir", ('"{0}"' -f $CoreDataDir),
+      "--work-dir", ('"{0}"' -f $workDir),
+      "--log-dir", ('"{0}"' -f $logDir)
     ) -WindowStyle Hidden -PassThru
 
-    $metaFile = Join-Path $RootDir ".vertice\aioncore-instance.json"
-    New-Item -ItemType Directory -Path (Split-Path -Parent $metaFile) -Force | Out-Null
+    New-Item -ItemType Directory -Path (Split-Path -Parent $CoreInstanceFile) -Force | Out-Null
     $instanceMeta = [ordered]@{
       pid = $proc.Id
       startTimeUtc = $proc.StartTime.ToUniversalTime().ToString("o")
       executablePath = [System.IO.Path]::GetFullPath($LocalAionCoreExe)
-      dataDir = [System.IO.Path]::GetFullPath($dataDir)
+      dataDir = [System.IO.Path]::GetFullPath($CoreDataDir)
       host = $coreHost
       port = [int]$corePort
     }
-    $instanceMeta | ConvertTo-Json -Depth 3 | Set-Content -Path $metaFile -Encoding UTF8
+    $instanceMeta | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $CoreInstanceFile -Encoding UTF8
 
     $ready = $false
     for ($i = 0; $i -lt 20; $i++) {
@@ -181,7 +183,113 @@ if (Test-CoreHealth $CoreTarget) {
   }
 }
 
-# 5. Iniciar servidor do Vertice Workspace
+# 5. Configurar a primeira senha do Core gerenciado pelo launcher
+function Get-CoreAuthStatus {
+  try {
+    $status = Invoke-RestMethod -Uri ($CoreTarget.TrimEnd('/') + "/api/auth/status") `
+      -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 3
+
+    if ($status.success -eq $true -and $status.needs_setup -is [bool]) {
+      return $status
+    }
+  } catch {
+    return $null
+  }
+}
+
+function Test-ManagedCoreForSetup {
+  try {
+    $uri = [Uri]$CoreTarget
+    if (-not $uri.IsLoopback -or -not (Test-Path -LiteralPath $LocalAionCoreExe -PathType Leaf)) {
+      return $false
+    }
+
+    $instance = Get-Content -LiteralPath $CoreInstanceFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    $corePid = [int]$instance.pid
+    if ($corePid -le 0 -or $instance.port -ne $uri.Port -or $instance.dataDir -ine $CoreDataDir) {
+      return $false
+    }
+
+    $coreProcess = Get-Process -Id $corePid
+    $coreInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $corePid"
+    $recordedStart = [DateTime]::Parse([string]$instance.startTimeUtc).ToUniversalTime()
+    $startDifference = $coreProcess.StartTime.ToUniversalTime() - $recordedStart
+    $dataDirPattern = [regex]::Escape($CoreDataDir)
+    $dataDirOption = '(?:^|\s)--data-dir(?:\s+|=)(?:"{0}"|{0})(?=\s|$)' -f $dataDirPattern
+
+    if ($coreInfo.ExecutablePath -ine $LocalAionCoreExe -or
+        $coreInfo.CommandLine -inotmatch $dataDirOption -or
+        [Math]::Abs($startDifference.TotalSeconds) -gt 2) {
+      return $false
+    }
+
+    $addresses = [Net.Dns]::GetHostAddresses($uri.DnsSafeHost).IPAddressToString
+    $owners = @(
+      Get-NetTCPConnection -State Listen -LocalPort $uri.Port |
+        Where-Object { $_.LocalAddress -in $addresses } |
+        Select-Object -ExpandProperty OwningProcess -Unique
+    )
+    return ($owners.Count -eq 1 -and $owners[0] -eq $corePid)
+  } catch {
+    return $false
+  }
+}
+
+function Initialize-CoreAdminPassword {
+  $status = Get-CoreAuthStatus
+  if ($status.needs_setup -ne $true) {
+    return
+  }
+
+  if ($NoOpen -or [Console]::IsInputRedirected) {
+    Write-Host "[AVISO] O AionCore precisa da primeira senha. Abra 'Iniciar Vertice.cmd' em um terminal interativo para configurar." -ForegroundColor Yellow
+    return
+  }
+
+  if (-not (Test-ManagedCoreForSetup)) {
+    Write-Host "[AVISO] O AionCore em $CoreTarget exige configuracao inicial. Defina a senha na instalacao que administra essa instancia." -ForegroundColor Yellow
+    return
+  }
+
+  Write-Host ""
+  Write-Host "[PRIMEIRO ACESSO] Digite e confirme uma senha para o usuario admin do AionCore." -ForegroundColor Cyan
+  & $LocalAionCoreExe --data-dir $CoreDataDir user set-password
+  if ($LASTEXITCODE -ne 0) {
+    throw "A senha nao foi configurada. Execute 'Iniciar Vertice.cmd' novamente para tentar de novo."
+  }
+
+  $status = Get-CoreAuthStatus
+  if ($status.needs_setup -ne $false) {
+    throw "Nao foi possivel confirmar a configuracao da senha. Execute 'Iniciar Vertice.cmd' novamente para verificar."
+  }
+
+  Write-Host "[OK] Senha criada. Entre nas Configuracoes do Vertice com o usuario admin e a senha que voce definiu." -ForegroundColor Green
+}
+
+$coreStartLock = [System.Threading.Mutex]::new($false, 'Local\VerticeWorkspace-AionCore-Start')
+$coreStartLockAcquired = $false
+try {
+  try {
+    $coreStartLockAcquired = $coreStartLock.WaitOne(0)
+  } catch [System.Threading.AbandonedMutexException] {
+    $coreStartLockAcquired = $true
+  }
+
+  if (-not $coreStartLockAcquired) {
+    throw "O AionCore ja esta sendo iniciado ou configurado em outro terminal."
+  }
+
+  Add-DesktopCodexToPath
+  Start-CoreIfNeeded
+  Initialize-CoreAdminPassword
+} finally {
+  if ($coreStartLockAcquired) {
+    $coreStartLock.ReleaseMutex()
+  }
+  $coreStartLock.Dispose()
+}
+
+# 6. Iniciar servidor do Vertice Workspace
 Write-Host ""
 Write-Host "Iniciando / verificando o servidor do Vertice Workspace..." -ForegroundColor White
 & node scripts\vertice-ctl.mjs start

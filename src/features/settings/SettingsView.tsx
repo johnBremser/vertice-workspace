@@ -15,6 +15,7 @@ import { APP_BRAND } from '../../config/brand';
 import { PT_BR } from '../../i18n/ptBR';
 import { useWorkspace } from '../workspace/WorkspaceContext';
 import { AgentCatalogSection } from './AgentCatalogSection';
+import { AgentSetupSection } from './AgentSetupSection';
 import { AssistantSettingsSection } from './AssistantSettingsSection';
 import { ModelPolicySection } from './ModelPolicySection';
 import { ParticipantsSection } from './ParticipantsSection';
@@ -96,8 +97,14 @@ export function SettingsView() {
     !hasConfirmedCatalogModels;
   const hasMissingExecutables =
     isCoreModeActive &&
-    coreConnections.some((c) => c.catalogLoaded && c.executableStatus === 'verified') === false &&
-    coreConnections.some((c) => c.catalogLoaded && c.executableStatus === 'missing');
+    coreConnections.some((c) => c.catalogLoaded) &&
+    !coreConnections.some(
+      (c) =>
+        c.catalogLoaded &&
+        c.configured &&
+        c.coreTeamSelectable !== false &&
+        c.executableStatus === 'verified',
+    );
 
   const setupSteps = [
     {
@@ -266,9 +273,19 @@ export function SettingsView() {
                   <span className="text-[var(--status-danger)]">
                     Runtime local inacessível no endereço configurado. Inicie o AionCore ou teste o endereço com <strong>Verificar /health</strong>.
                   </span>
-                ) : catalogSyncedEmpty || hasMissingExecutables ? (
+                ) : hasMissingExecutables ? (
                   <span className="text-[var(--status-warning)]">
-                    Nenhum agente ou modelo confirmado foi encontrado no catálogo atual. Verifique os CLIs locais (<code>aioncore doctor</code> / login do provedor) e clique em <strong>Sincronizar catálogo</strong>.
+                    O AionCore ainda não tem um agente local disponível.{' '}
+                    <a href="#settings-agent-setup-title" className="font-semibold underline">
+                      Encontrar ou instalar um agente
+                    </a>
+                  </span>
+                ) : catalogSyncedEmpty ? (
+                  <span className="text-[var(--text-secondary)]">
+                    O catálogo ainda não confirmou modelos. Use{' '}
+                    <strong>Testar conexão</strong> para verificar a CLI. Quando
+                    disponível, escolha <strong>Padrão do provedor</strong> no
+                    Assistente para iniciar sem um modelo específico.
                   </span>
                 ) : nextPendingStep ? (
                   <span className="text-[var(--text-secondary)]">
@@ -686,6 +703,16 @@ export function SettingsView() {
             </div>
           </div>
         </section>
+
+        <AgentSetupSection
+          connections={coreConnections}
+          localSessionAuthenticated={Boolean(
+            isCoreModeActive &&
+            store?.coreSessionAuthenticated &&
+            !store.coreSettings.baseUrl.trim(),
+          )}
+          refreshCatalog={coreRefreshCatalog}
+        />
 
         {/* 2. Floating Assistant & Knowledge Base (above team/catalog for fast access) */}
         <AssistantSettingsSection />

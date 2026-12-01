@@ -79,7 +79,7 @@ function ParticipantEditorRow({
     availableModels: {
       externalId: string;
       displayName: string;
-      source: 'demo_tier' | 'core_catalog' | 'core_session';
+      source: ModelRef['source'];
       tier?: 'fast' | 'review' | 'advanced';
       confirmed: boolean;
       reasoningEfforts?: string[];

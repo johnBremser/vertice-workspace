@@ -1,0 +1,34 @@
+[
+  {
+    "id": "opencode",
+    "name": "OpenCode",
+    "command": "opencode",
+    "loginArgs": [],
+    "installUrl": "https://opencode.ai/docs/#install",
+    "connectHelp": "Use /connect para escolher e autenticar um provedor."
+  },
+  {
+    "id": "codex",
+    "name": "Codex",
+    "command": "codex",
+    "loginArgs": ["login"],
+    "installUrl": "https://learn.chatgpt.com/docs/codex/cli",
+    "connectHelp": "Use codex login para conectar sua conta."
+  },
+  {
+    "id": "antigravity",
+    "name": "Antigravity",
+    "command": "agy",
+    "loginArgs": [],
+    "installUrl": "https://antigravity.google/docs/cli/getting-started/",
+    "connectHelp": "Abra agy e siga o primeiro acesso da CLI."
+  },
+  {
+    "id": "claude",
+    "name": "Claude Code",
+    "command": "claude",
+    "loginArgs": ["auth", "login"],
+    "installUrl": "https://code.claude.com/docs/en/setup#install-on-native-windows",
+    "connectHelp": "Use claude auth login para conectar sua conta."
+  }
+]

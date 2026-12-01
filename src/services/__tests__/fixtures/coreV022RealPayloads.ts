@@ -140,7 +140,7 @@ export function buildRealMessageStreamFrame(params: {
   extConvId: string;
   msgId: string;
   turnId: string;
-  type: 'tips' | 'content' | 'tool_call' | 'acp_permission' | 'finish';
+  type: 'tips' | 'content' | 'tool_call' | 'acp_permission' | 'acp_model_info' | 'finish';
   data: Record<string, unknown>;
   position?: 'left' | 'right';
   hidden?: boolean;

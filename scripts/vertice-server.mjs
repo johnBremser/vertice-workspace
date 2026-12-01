@@ -36,6 +36,20 @@ try {
   nodeCompat = null;
 }
 
+let cliModelReader = null;
+try {
+  cliModelReader = await import('./vertice-cli-models.mjs');
+} catch {
+  cliModelReader = null;
+}
+
+let openRouterSetup = null;
+try {
+  openRouterSetup = await import('./vertice-openrouter-setup.mjs');
+} catch {
+  openRouterSetup = null;
+}
+
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -539,6 +553,14 @@ export async function startVerticeServer(options = {}) {
           allowedWorkspaces,
           allowedWorkspacesEnv,
         });
+        return;
+      }
+
+      if (cliModelReader?.handleLocalCliModelRequest(req, res)) {
+        return;
+      }
+
+      if (openRouterSetup?.handleOpenRouterSetup(req, res, proxyTarget)) {
         return;
       }
 

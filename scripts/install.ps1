@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 
 $RootDir = Split-Path -Parent $PSScriptRoot
 Set-Location $RootDir
+. (Join-Path $PSScriptRoot 'vertice-agent-path.ps1')
 
 Write-Host "==================================================" -ForegroundColor Cyan
 Write-Host "  Vertice Workspace - Instalacao Automatica" -ForegroundColor Cyan
@@ -31,6 +32,7 @@ if (Test-Path $ConfigPath) {
 
 # 2. Localizar Node.js compativel (^22.12.0 || ^24.0.0 || >=26.0.0) sem alterar PATH global
 Write-Host "[1/4] Verificando Node.js..." -ForegroundColor White
+Update-RegisteredWindowsPath
 $NodeCompatScript = Join-Path $RootDir "scripts\node-compat.mjs"
 $CandidateExes = [System.Collections.Generic.List[string]]::new()
 foreach ($pattern in @(
@@ -169,6 +171,7 @@ Write-Host ""
 Write-Host "==================================================" -ForegroundColor Green
 Write-Host "  Instalacao concluida com sucesso!" -ForegroundColor Green
 Write-Host "  Para abrir o app: de 2 cliques em 'Iniciar Vertice.cmd'" -ForegroundColor Green
+Write-Host "  Para instalar ou conectar uma CLI: use 'Configurar Agentes.cmd'" -ForegroundColor Green
 Write-Host "  Endereco local:   http://${VerticeHost}:${VerticePort}" -ForegroundColor Green
 Write-Host "==================================================" -ForegroundColor Green
 exit 0
